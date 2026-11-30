@@ -37,7 +37,7 @@ func (h *Handlers) HandleMe(w http.ResponseWriter, r *http.Request, session *dat
 	}
 
 	var punishInfo *punishmentInfo
-	if punish := session.ForUser.CurrentPunishment; punish != nil && !punish.IsHidden() {
+	if punish := session.ForUser.CurrentPunishment; punish != nil && !punish.IsHiddenToUser() {
 		wpt := webtypes.WPunishmentType(punish.PunishmentType)
 		punishInfo = &punishmentInfo{
 			StartedAt: punish.CreatedAt,

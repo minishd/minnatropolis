@@ -42,6 +42,9 @@ var (
 	ErrNoPermission = &Error{403, "missing permission"}
 	ErrNoRegister   = &Error{403, "registration is disallowed"}
 
+	// Maybe fold into [ErrNoPermission]
+	ErrMayNotPunishUser = &Error{403, "may not punish user"}
+
 	ErrUnauthorized    = &Error{401, "unauthorized"}
 	ErrTooManyRequests = &Error{429, "too many requests"}
 	ErrNotJSON         = &Error{415, "only json accepted"}

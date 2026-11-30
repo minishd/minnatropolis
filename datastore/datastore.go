@@ -1,9 +1,11 @@
 package datastore
 
 import (
+	"context"
 	"errors"
 
 	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minishd/minnatropolis/datastore/scan2"
@@ -16,16 +18,59 @@ var (
 	ErrUnknownFkey = errors.New("foreign-key violation")
 )
 
+// Wrapper around [pgxpool.Pool] so we can
+// easily swap the pool for a transaction when needed
+type pgxPool interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+
+	scan2.Querier
+}
+
 // Database abstraction to decouple
 // DB code from rest of app code
 type DataStore struct {
-	pool *pgxpool.Pool
+	pool pgxPool
+}
+
+// Wrapper around [DataStore] for methods
+// that should only be called in a transaction
+type DataStoreTx struct {
+	DataStore
 }
 
 func New(pool *pgxpool.Pool) *DataStore {
 	return &DataStore{
 		pool: pool,
 	}
+}
+
+func (ds *DataStore) WithTx(f func(dtx *DataStoreTx) error) error {
+	ctx := context.Background()
+
+	// Begin transaction
+	tx, err := ds.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// Make datastore
+	dtx := &DataStoreTx{pool: tx}
+
+	// Call procedure
+	if err := f(dtx); err != nil {
+		return err
+	}
+
+	// There was no error,
+	// so commit changes
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	// And return....
+	return nil
 }
 
 // Register types that we will be taking

@@ -1,20 +1,19 @@
 module github.com/minishd/minnatropolis
 
-go 1.26.0
+go 1.27.1
 
 require (
 	github.com/alexedwards/argon2id v1.0.0
 	github.com/go-playground/validator/v10 v10.30.3
+	github.com/goccy/go-yaml v1.19.2
 	github.com/google/uuid v1.6.0
+	github.com/gorilla/schema v1.4.1
 	github.com/jackc/pgerrcode v0.0.0-20250907135507-afb5586c32a6
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/lxzan/gws v1.10.1
 	github.com/pressly/goose/v3 v3.27.3
+	golang.org/x/time v0.15.0 // direct
 )
-
-require github.com/goccy/go-yaml v1.19.2
-
-require github.com/gorilla/schema v1.4.1
 
 require (
 	github.com/gabriel-vasile/mimetype v1.4.13 // indirect
@@ -32,5 +31,4 @@ require (
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.40.0 // indirect
-	golang.org/x/time v0.15.0 // direct
 )

@@ -140,11 +140,131 @@ func (h *Handlers) HandleSearchUsers(w http.ResponseWriter, r *http.Request, st 
 func (h *Handlers) HandleCreatePunishment(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
 	type createPunishmentReq struct {
 		UserID    uuid.UUID
+		Type      webtypes.PunishmentType
 		Reason    string
-		ExpiresAt time.Time
+		ExpiresAt *time.Time
 
-		EnforceByIP, OverrideAnyExisting bool
+		EnforceByIP bool
 	}
+	type createPunishmentRes struct {
+		ID           uuid.UUID
+		CreatedAt    time.Time
+		Type         webtypes.PunishmentType
+		IsIPEnforced bool
+		ExpiresAt    *time.Time
+		Reason       string
+	}
+
+	// Parse request
+	req, err := web.ParseBody[createPunishmentReq](r)
+	if err != nil {
+		return
+	}
+
+	// Take out some values we will be using
+	ptype := req.Type.ToDS()
+	enforceByIP := req.EnforceByIP
+
+	// Values resulting from tx
+	var fPunish *datastore.Punishment
+
+	// Core logic involves many steps, so run in a tx
+	err = h.ds.WithTx(func(dtx *datastore.DataStoreTx) error {
+		// Find out who we will be applying the punishment to
+		var targets []*datastore.User
+		if enforceByIP {
+			// It is just one user
+			target, err := dtx.GetUserByID(req.UserID)
+			if err != nil {
+				return err
+			}
+			// Make sure the user exists
+			if target == nil {
+				// That user wasn't found
+				return web.ErrNoSuchUser
+			}
+			targets = []*datastore.User{target}
+		} else {
+			// It is at least one user,
+			// as well as anybody they currently share an IP with
+			targets_, err := dtx.GetUsersSharingIPOf(req.UserID)
+			if err != nil {
+				return err
+			}
+			// Make sure we found any users
+			if len(targets_) == 0 {
+				// There are no users found
+				// That also means the user specified in the request
+				// does not exist
+				return web.ErrNoSuchUser
+			}
+			targets = targets_
+		}
+
+		// Make sure the moderator is allowed to apply
+		// the punishment to these users
+		for _, target := range targets {
+			if !session.ForUser.CanApplyPunishmentOfTypeToUser(target, ptype) {
+				// TODO: add details
+				return web.ErrMayNotPunishUser
+			}
+		}
+
+		// Create punishment object in DB
+		punish, err := dtx.CreatePunishment(ptype, enforceByIP, req.ExpiresAt, req.Reason)
+		if err != nil {
+			return err
+		}
+
+		// If we are enforcing by IP, set the current punishment
+		// for the targetted users' IP
+		if enforceByIP {
+			// We already know we have at least one user
+			// who has a valid IP, so sample it from them
+			ip := *targets[0].LastSeenIP
+
+			// Set punishment
+			if err := dtx.SetIPPunishment(ip, punish.ID); err != nil {
+				return err
+			}
+		}
+
+		// Set the current punishment for all affected users
+		// This could be batched but it shouldn't matter unless
+		// a user has a very large number of alt accounts
+		for _, target := range targets {
+			if err := dtx.SetUserPunishment(target.ID, punish.ID); err != nil {
+				return err
+			}
+		}
+
+		// TODO: add audit log entry
+		// (muted/banned X permanently/for x minutes)
+		// (ip banned X, affecting []X users...)
+
+		// Yield resulting values
+		fPunish = punish
+
+		return nil
+	})
+	if err != nil {
+		return
+	}
+
+	// TODO: disconnect all affected users
+	// (or live-update their punishments)
+
+	// Return the punishment so it can be shown
+	// inside the moderation panel
+	wpt := webtypes.WPunishmentType(fPunish.PunishmentType)
+	web.SendResOK(w, createPunishmentRes{
+		ID:           fPunish.ID,
+		CreatedAt:    fPunish.CreatedAt,
+		Type:         wpt,
+		IsIPEnforced: fPunish.IsIPEnforced,
+		ExpiresAt:    fPunish.ExpiresAt,
+		Reason:       fPunish.Reason,
+	})
 
 	return
 }

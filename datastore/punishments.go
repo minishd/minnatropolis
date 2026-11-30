@@ -3,11 +3,9 @@ package datastore
 import (
 	"context"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/minishd/minnatropolis/datastore/scan2"
 )
 
@@ -40,7 +38,7 @@ type Punishment struct {
 	Reason         string         `scan2:"6"`
 }
 
-func (p *Punishment) IsHidden() bool {
+func (p *Punishment) IsHiddenToUser() bool {
 	return p.PunishmentType == PunishmentBanSilent
 }
 
@@ -79,26 +77,27 @@ type PunishmentIP struct {
 	EndedAt    *time.Time `scan2:"4"`
 }
 
-const sqlSetUserIPPunishmentGetActiveRelation = `
+const sqlSetIPPunishmentGetActiveRelation = `
 SELECT pi.*
-FROM users u
-JOIN punishment_ips pi ON pi.ip = u.last_seen_ip
-JOIN punishments p     ON p.id = pi.punishment
+FROM punishment_ips pi
+JOIN punishments p ON p.id = pi.punishment
 WHERE pi.ip = $1
   AND p.expires_at > CURRENT_TIMESTAMP`
 
-const sqlSetUserIPPunishmentEndRelation = `
+const sqlSetIPPunishmentEndRelation = `
 UPDATE punishment_ips
 SET ended_at = CURRENT_TIMESTAMP
 WHERE id = $1`
 
-const sqlSetUserIPPunishmentMakeRelation = `
+const sqlSetIPPunishmentMakeRelation = `
 INSERT INTO punishment_ips (ip, punishment)
 VALUES ($1, $2)`
 
-func setUserIPCurrentPunishment(ctx context.Context, tx pgx.Tx, userID uuid.UUID, punishID uuid.UUID) error {
+func (ds *DataStoreTx) SetIPPunishment(ip netip.Addr, punishID uuid.UUID) error {
+	ctx := context.Background()
+
 	// Make sure the IP doesn't already have an active punishment
-	rel, err := scan2.ScanOne2[PunishmentIP](ctx, tx, sqlSetUserIPPunishmentGetActiveRelation, userID)
+	rel, err := scan2.ScanOne2[PunishmentIP](ctx, ds.pool, sqlSetIPPunishmentGetActiveRelation, ip)
 	if err != nil {
 		return err
 	}
@@ -106,13 +105,13 @@ func setUserIPCurrentPunishment(ctx context.Context, tx pgx.Tx, userID uuid.UUID
 	// If there is an active punishment, we need to
 	// end it before we apply the new one
 	if rel != nil {
-		if err := mustOneFound(tx.Exec(ctx, sqlSetUserIPPunishmentEndRelation, rel.ID)); err != nil {
+		if err := mustOneFound(ds.pool.Exec(ctx, sqlSetIPPunishmentEndRelation, rel.ID)); err != nil {
 			return err
 		}
 	}
 
 	// Next, create the relation between the punishment and the IP
-	if _, err := tx.Exec(ctx, sqlSetUserIPPunishmentMakeRelation, rel.IP, punishID); err != nil {
+	if _, err := ds.pool.Exec(ctx, sqlSetIPPunishmentMakeRelation, rel.IP, punishID); err != nil {
 		return err
 	}
 
@@ -143,10 +142,12 @@ const sqlSetUserPunishmentMakeRelation = `
 INSERT INTO punishment_users (related_user, punishment)
 VALUES ($1, $2)`
 
-func setUserCurrentPunishment(ctx context.Context, tx pgx.Tx, userID uuid.UUID, punishID uuid.UUID) error {
+func (ds *DataStoreTx) SetUserPunishment(userID, punishID uuid.UUID) error {
+	ctx := context.Background()
+
 	// Make sure they don't have a relation to a punishment that
 	// has already expired.
-	rel, err := scan2.ScanOne2[PunishmentUser](ctx, tx, sqlSetUserPunishmentGetActiveRelation, userID)
+	rel, err := scan2.ScanOne2[PunishmentUser](ctx, ds.pool, sqlSetUserPunishmentGetActiveRelation, userID)
 	if err != nil {
 		return err
 	}
@@ -154,118 +155,26 @@ func setUserCurrentPunishment(ctx context.Context, tx pgx.Tx, userID uuid.UUID, 
 	// If there is a non-ended relation, we need to end it first
 	// (users can only have one active punishment)
 	if rel != nil {
-		if err := mustOneFound(tx.Exec(ctx, sqlSetUserPunishmentEndRelation, rel.ID)); err != nil {
+		if err := mustOneFound(ds.pool.Exec(ctx, sqlSetUserPunishmentEndRelation, rel.ID)); err != nil {
 			return err
 		}
 	}
 
-	// Next, create the rel
-	// ation between the punishment and the user
-	if _, err := tx.Exec(ctx, sqlSetUserPunishmentMakeRelation, userID, punishID); err != nil {
+	// Next, create the relation
+	// between the punishment and the user
+	if _, err := ds.pool.Exec(ctx, sqlSetUserPunishmentMakeRelation, userID, punishID); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-const sqlPunishUserMakePunishment = `
+const sqlCreatePunishment = `
 INSERT INTO punishments (punishment_type, is_ip_enforced, expires_at, reason)
 VALUES ($1, $2, $3, $4)
 RETURNING *`
 
-const sqlPunishUserFindUsersWithIP = `
-SELECT uf_other.*
-FROM users u
-JOIN users_full uf_other ON u.last_seen_ip = uf_other.last_seen_ip
-WHERE u.id = $1`
-
-type ApplyPunishmentError struct {
-	User  *User
-	Error error
-}
-
-type ApplyPunishmentErrors struct {
-	Errors []ApplyPunishmentError
-}
-
-func (aperrs ApplyPunishmentErrors) Error() string {
-	var sb strings.Builder
-
-	sb.WriteString("couldn't apply punishments: ")
-	for i, aperr := range aperrs.Errors {
-		sb.WriteString(aperr.User.ID.String())
-		sb.WriteString("(")
-		sb.WriteString(aperr.Error.Error())
-		sb.WriteString(")")
-		if i+1 != len(aperrs.Errors) {
-			sb.WriteString("; ")
-		}
-	}
-
-	return sb.String()
-}
-
-func (ds *DataStore) PunishUser(ptype PunishmentType, userID uuid.UUID, ipEnforced bool,
-	expiresAt *time.Time, reason string) (p *Punishment, err error) {
+func (ds *DataStore) CreatePunishment(ptype PunishmentType, ipEnforced bool, expiresAt *time.Time, reason string) (*Punishment, error) {
 	ctx := context.Background()
-
-	// Begin transaction
-	tx, err := ds.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	// TODO: Check if user is of sufficient rank
-	// TODO: Disconnect the user (to be done in admin handler)
-
-	// First, create the punishment
-	punish, err := scan2.ScanOne2[Punishment](ctx, tx, sqlPunishUserMakePunishment, ptype, ipEnforced, expiresAt, reason)
-	if err != nil {
-		return nil, err
-	}
-
-	// If it is IP enforced, we need to punish the IP itself
-	// as well as all users sharing it.
-	// If it is not, we just punish the one user.
-	if !ipEnforced {
-		// Apply the punishment to the user.
-		if err := setUserCurrentPunishment(ctx, tx, userID, punish.ID); err != nil {
-			return nil, err
-		}
-	} else {
-		// Apply it to the IP
-		if err := setUserIPCurrentPunishment(ctx, tx, userID, punish.ID); err != nil {
-			return nil, err
-		}
-
-		// Get users sharing the IP
-		users, err := scan2.ScanMany2[User](ctx, tx, sqlPunishUserFindUsersWithIP, userID)
-		if err != nil {
-			return nil, err
-		}
-
-		// Apply punishment to all of them
-		// This could be batched but I would need to batch each
-		// individual step of the punishment application process
-		// It is insignificant unless a user has a very large amount
-		// of alt accounts anyway
-		var aperrs ApplyPunishmentErrors
-		for _, user := range users {
-			if err := setUserCurrentPunishment(ctx, tx, user.ID, punish.ID); err != nil {
-				aperr := ApplyPunishmentError{user, err}
-				aperrs.Errors = append(aperrs.Errors, aperr)
-			}
-		}
-		if len(aperrs.Errors) != 0 {
-			return nil, aperrs
-		}
-	}
-
-	// We did everything we wanted to so commit
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	return punish, nil
+	return scan2.ScanOne2[Punishment](ctx, ds.pool, sqlCreatePunishment, ptype, ipEnforced, expiresAt, reason)
 }

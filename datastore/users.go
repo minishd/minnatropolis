@@ -94,6 +94,21 @@ func (u *User) HasPunishment(pt PunishmentType) bool {
 	return false
 }
 
+func (u *User) CanApplyPunishmentOfTypeToUser(other *User, ptype PunishmentType) bool {
+	permThis := u.Role.PermissionLevel()
+	permOther := other.Role.PermissionLevel()
+
+	// Moderators can mute other moderators
+	// Moderators can not ban other moderators
+	// Admins can mute/ban moderators and admins
+	if ptype != PunishmentMute && permThis < permOther {
+		return false
+	}
+
+	// It seems okay
+	return true
+}
+
 const sqlCreateUser = `
 INSERT INTO users (username, pw_hash_type, pw_hash, current_punishment)
 VALUES ($1, $2, $3, $4)
@@ -260,4 +275,25 @@ func (ds *DataStore) RemoveBlockRelation(originUser, blockedUser uuid.UUID) ([]*
 
 	// Return the new block list
 	return users, nil
+}
+
+const sqlGetUserByID = `
+SELECT uf.*
+FROM users_full uf
+WHERE uf.id = $1`
+
+func (ds *DataStore) GetUserByID(id uuid.UUID) (*User, error) {
+	ctx := context.Background()
+	return scan2.ScanOne2[User](ctx, ds.pool, sqlGetUserByID, id)
+}
+
+const sqlGetUsersSharingIPOf = `
+SELECT uf_other.*
+FROM users u
+JOIN users_full uf_other ON u.last_seen_ip = uf_other.last_seen_ip
+WHERE u.id = $1`
+
+func (ds *DataStore) GetUsersSharingIPOf(userID uuid.UUID) ([]*User, error) {
+	ctx := context.Background()
+	return scan2.ScanMany2[User](ctx, ds.pool, sqlGetUsersSharingIPOf, userID)
 }
