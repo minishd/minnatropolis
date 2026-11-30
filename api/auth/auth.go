@@ -189,6 +189,8 @@ func (h *Handlers) HandleLogoutOthers(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
+	// TODO: disconnect relevant sessions from game
+
 	web.SendResOK(w, authRes{true})
 	return
 }
