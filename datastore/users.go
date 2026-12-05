@@ -110,8 +110,8 @@ func (u *User) CanApplyPunishmentOfTypeToUser(other *User, ptype PunishmentType)
 }
 
 const sqlCreateUser = `
-INSERT INTO users (username, pw_hash_type, pw_hash, current_punishment)
-VALUES ($1, $2, $3, $4)
+INSERT INTO users (username, pw_hash_type, pw_hash)
+VALUES ($1, $2, $3)
 RETURNING id, created_at, username, pw_hash_type, pw_hash, last_visit_at, last_seen_ip, mod_note, role`
 
 type NewUser struct {
@@ -126,13 +126,13 @@ type NewUser struct {
 	Role        Role        `scan2:"8"`
 }
 
-func (ds *DataStore) CreateUser(username, pwHash string, pwHashType PwHashType,
-	currentPunishID *uuid.UUID) (*NewUser, error) {
+func (ds *DataStore) CreateUser(username, pwHash string, pwHashType PwHashType) (*NewUser, error) {
 	// There isn't an easy way to fetch punishment data in an INSERT clause
 	// that I know of, so we return a partial user
 	ctx := context.Background()
-	newUser, err := scan2.ScanOne2[NewUser](ctx, ds.pool, sqlCreateUser, username, pwHashType, pwHash, currentPunishID)
 
+	// Create new user
+	newUser, err := scan2.ScanOne2[NewUser](ctx, ds.pool, sqlCreateUser, username, pwHashType, pwHash)
 	if err != nil {
 		// If the username is already taken,
 		// if the username is not valid..

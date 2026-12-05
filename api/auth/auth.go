@@ -40,12 +40,12 @@ func sendCookieOK(w http.ResponseWriter, token string) {
 
 // Helper function that generates a session token for a user
 // and returns its string value
-func (h *Handlers) issueSessionToken(forUser uuid.UUID) (token string, err error) {
+func issueSessionToken(dtx *datastore.DataStoreTx, forUser uuid.UUID) (token string, err error) {
 	// Generate token string
 	// then try to add it to DB
 	token = rand.Text()
 	expiresAt := sessionTokenExpiryNow()
-	err = h.ds.CreateSessionToken(forUser, token, expiresAt)
+	err = dtx.CreateSessionToken(forUser, token, expiresAt)
 	if err != nil {
 		return
 	}
@@ -63,61 +63,75 @@ func (h *Handlers) HandleRegister(w http.ResponseWriter, r *http.Request) (err e
 		Password string `validate:"required,min=8,max=128"`
 	}
 
-	// Look up punishment for this IP
-	ip := web.GetIP(r)
-	punishment, err := h.ds.GetActivePunishmentForIP(ip)
-	if err != nil {
-		return
-	}
+	// Values yielded
+	var token string
 
-	// If they're not allowed to register an account
-	// don't let them
-	if punishment != nil && punishment.DoesBlockRegistration() {
-		err = web.ErrNoRegister
-		return
-	}
+	// Begin tx
+	err = h.ds.WithTx(func(dtx *datastore.DataStoreTx) (err error) {
+		// Look up punishment for this IP
+		ip := web.GetIP(r)
+		punishment, err := dtx.GetActivePunishmentForIP(ip)
+		if err != nil {
+			return
+		}
 
-	// Parse request
-	req, err := web.ParseBody[registerReq](r)
-	if err != nil {
-		return
-	}
+		// If they're not allowed to register an account
+		// don't let them
+		if punishment != nil && punishment.DoesBlockRegistration() {
+			err = web.ErrNoRegister
+			return
+		}
 
-	// Test username on text filter
-	if h.tfUsernames.ContainsAny(req.Username) {
-		err = web.ErrUsernameFiltered
-		return
-	}
+		// Parse request
+		req, err := web.ParseBody[registerReq](r)
+		if err != nil {
+			return
+		}
 
-	// Hash password
-	pwHash, err := argon2id.CreateHash(req.Password, argon2id.DefaultParams)
-	if err != nil {
-		return
-	}
+		// Test username on text filter
+		if h.tfUsernames.ContainsAny(req.Username) {
+			err = web.ErrUsernameFiltered
+			return
+		}
 
-	// Extract ID of punishment if there is one
-	var currentPunishID *uuid.UUID
-	if punishment != nil {
-		currentPunishID = &punishment.ID
-	}
+		// Hash password
+		pwHash, err := argon2id.CreateHash(req.Password, argon2id.DefaultParams)
+		if err != nil {
+			return
+		}
 
-	// Try to create in DB
-	user, err := h.ds.CreateUser(req.Username, pwHash, datastore.PwHashArgon2id, currentPunishID)
-	if err == datastore.ErrNotUnique {
-		err = web.ErrUsernameTaken
-		return
-	}
-	if err == datastore.ErrFailsCheck {
-		err = web.ErrUsernameInvalid
-		return
-	}
-	if err != nil {
-		return
-	}
+		// Try to create in DB
+		user, err := dtx.CreateUser(req.Username, pwHash, datastore.PwHashArgon2id)
+		if err == datastore.ErrNotUnique {
+			err = web.ErrUsernameTaken
+			return
+		}
+		if err == datastore.ErrFailsCheck {
+			err = web.ErrUsernameInvalid
+			return
+		}
+		if err != nil {
+			return
+		}
 
-	// Return a session token
-	// for the new account
-	token, err := h.issueSessionToken(user.ID)
+		// Apply punishment if we found one
+		if punishment != nil {
+			err = dtx.SetUserPunishment(user.ID, punishment.ID)
+			if err != nil {
+				return
+			}
+		}
+
+		// Return a session token
+		// for the new account
+		token, err = issueSessionToken(dtx, user.ID)
+		if err != nil {
+			return
+		}
+
+		// We are done with the tx
+		return
+	})
 	if err != nil {
 		return
 	}
@@ -140,32 +154,45 @@ func (h *Handlers) HandleLogin(w http.ResponseWriter, r *http.Request) (err erro
 		return
 	}
 
-	// Look up user in database
-	user, err := h.ds.GetUserByUsername(req.Username)
+	// Values yielded
+	var token string
+
+	// Begin tx
+	err = h.ds.WithTx(func(dtx *datastore.DataStoreTx) (err error) {
+		// Look up user in database
+		user, err := dtx.GetUserByUsername(req.Username)
+		if err != nil {
+			return
+		}
+		if user == nil {
+			err = web.ErrInvalidCredentials
+			return
+		}
+
+		// Check if password matches
+		match, err := argon2id.ComparePasswordAndHash(req.Password, user.PwHash)
+		if err != nil {
+			return
+		}
+		if !match {
+			err = web.ErrInvalidCredentials
+			return
+		}
+
+		// It does match so give them a session token
+		token, err = issueSessionToken(dtx, user.ID)
+		if err != nil {
+			return
+		}
+
+		// We are done in tx
+		return
+	})
 	if err != nil {
 		return
 	}
-	if user == nil {
-		err = web.ErrInvalidCredentials
-		return
-	}
 
-	// Check if password matches
-	match, err := argon2id.ComparePasswordAndHash(req.Password, user.PwHash)
-	if err != nil {
-		return
-	}
-	if !match {
-		err = web.ErrInvalidCredentials
-		return
-	}
-
-	// It does match so give them a session token
-	token, err := h.issueSessionToken(user.ID)
-	if err != nil {
-		return
-	}
-
+	// Send back token issued
 	sendCookieOK(w, token)
 	return
 }
