@@ -150,7 +150,7 @@ func (ds *DataStore) CreateUser(username, pwHash string, pwHashType PwHashType,
 const sqlGetUserByUsername = `
 SELECT uf.*
 FROM users_full uf
-WHERE u.username = $1`
+WHERE uf.username = $1`
 
 func (ds *DataStore) GetUserByUsername(username string) (*User, error) {
 	ctx := context.Background()
