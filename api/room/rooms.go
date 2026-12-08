@@ -71,8 +71,8 @@ func (h *Handler) arePacketsSkippedMap(us *user.ClientData) bool {
 	return h.filters.IsMapSingleplayer(us.RoomID)
 }
 
-func hasBlocked(source, subject *user.ClientData) (ok bool) {
-	_, ok = source.Blocklist[subject.AccountUUID]
+func hasBlocked(source, subject *user.AccountData) (ok bool) {
+	_, ok = source.Blocklist[subject.UUID]
 	return
 }
 
@@ -83,20 +83,28 @@ func (h *Handler) arePacketsSkippedPlayer(from, to *user.ClientData) bool {
 		return true
 	}
 
+	// The rest of this processing is exclusive to
+	// people with registered accounts
+	fromA := from.Account
+	toA := to.Account
+	if fromA == nil || toA == nil {
+		return false
+	}
+
 	// Does the subject have a punishment that hides them?
-	if from.Punishment != nil && from.Punishment.DoesMakePlayerInvisible() {
+	if fromA.Punishment != nil && fromA.Punishment.DoesMakePlayerInvisible() {
 		// Yes we do
 		return true
 	}
 
 	// Lock blocklists so we can check safely
-	from.BlocklistMu.RLock()
-	to.BlocklistMu.RLock()
-	defer from.BlocklistMu.RUnlock()
-	defer to.BlocklistMu.RUnlock()
+	fromA.BlocklistMu.RLock()
+	toA.BlocklistMu.RLock()
+	defer fromA.BlocklistMu.RUnlock()
+	defer toA.BlocklistMu.RUnlock()
 
 	// Did the receiver block the sender, or the sender block the receiver?
-	return hasBlocked(from, to) || hasBlocked(to, from)
+	return hasBlocked(fromA, toA) || hasBlocked(toA, fromA)
 }
 
 // Send a message to everyone else in the room.

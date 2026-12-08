@@ -57,20 +57,28 @@ const (
 	defaultSysName      = ""
 )
 
+// Supplementary data for the room client
+// of someone who decided to log in
+type AccountData struct {
+	UUID  uuid.UUID
+	Name  string
+	Badge string
+	Rank  int32 // unused
+
+	Punishment *datastore.Punishment
+
+	Blocklist   map[uuid.UUID]struct{}
+	BlocklistMu sync.RWMutex
+}
+
 // Data associated with a room client
 type ClientData struct {
-	CID  int32
-	Name string
+	CID   int32
+	CUUID uuid.UUID
 
 	outbox chan []any
 
-	AccountUUID uuid.UUID
-	Punishment  *datastore.Punishment
-	Rank        int32
-	LoggedIn    bool
-	Badge       string
-	Blocklist   map[uuid.UUID]struct{}
-	BlocklistMu sync.RWMutex
+	Account *AccountData
 
 	GuardKey, GuardCount uint32
 	GuardKeyBytes        []byte // so we don't need to recompute
@@ -93,11 +101,7 @@ type ClientData struct {
 	ActivePictures map[int32]*pt.Picture
 }
 
-func InitData(
-	session gws.SessionStorage, cID int32, username string, roomID int32,
-	accountUUID uuid.UUID, loggedIn bool, blocklist map[uuid.UUID]struct{},
-	punishment *datastore.Punishment,
-) {
+func InitData(session gws.SessionStorage, cID int32, cuuid uuid.UUID, roomID int32, account *AccountData) {
 	// Make guard key
 	guardKey := rand.Uint32()
 	guardKeyBytes := make([]byte, 4)
@@ -111,12 +115,9 @@ func InitData(
 
 	cd := &ClientData{
 		CID:           cID,
-		Name:          username,
+		CUUID:         cuuid,
 		outbox:        outbox,
-		AccountUUID:   accountUUID,
-		Punishment:    punishment,
-		LoggedIn:      loggedIn,
-		Blocklist:     blocklist,
+		Account:       account,
 		GuardKey:      guardKey,
 		GuardKeyBytes: guardKeyBytes,
 
@@ -142,10 +143,21 @@ func InitData(
 // enter a room we're in, so we look how we are meant to look
 // on their screen and appear at the position we're standing, etc
 func (d *ClientData) GetIntroMessages() (msgs []any) {
+	var rank int32
+	var isLoggedIn bool
+	var badge string
+	var name string
+	if acc := d.Account; acc != nil {
+		rank = acc.Rank
+		isLoggedIn = true
+		badge = acc.Badge
+		name = acc.Name
+	}
+
 	msgs = append(msgs, pt.ConnectS2C{
-		ID: d.CID, UUID: d.AccountUUID,
-		Rank: d.Rank, IsLoggedIn: d.LoggedIn,
-		Badge: d.Badge,
+		ID: d.CID, UUID: d.CUUID,
+		Rank: rank, IsLoggedIn: isLoggedIn,
+		Badge: badge,
 	})
 
 	if d.X != defaultXY || d.Y != defaultXY {
@@ -157,8 +169,8 @@ func (d *ClientData) GetIntroMessages() (msgs []any) {
 	if d.Speed != defaultSpeed {
 		msgs = append(msgs, pt.SpeedS2C{ID: d.CID, Speed: d.Speed})
 	}
-	if d.Name != "" {
-		msgs = append(msgs, pt.NameS2C{ID: d.CID, Name: d.Name})
+	if name != "" {
+		msgs = append(msgs, pt.NameS2C{ID: d.CID, Name: name})
 	}
 	if d.SpriteIndex != defaultSpriteIndex && d.Sprite != defaultSprite {
 		msgs = append(msgs, pt.SpriteS2C{ID: d.CID, Name: d.Sprite, Index: d.SpriteIndex})

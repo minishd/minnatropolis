@@ -47,42 +47,62 @@ func (h *Handler) Authorize(r *http.Request, session gws.SessionStorage) bool {
 		log.Println("session token lookup failed:", err)
 		return false
 	}
-	if st == nil {
-		// Guests are name-less,
-		// so they can't chat
-		return false
-	}
 
-	// Look up blocklist
-	blocked, err := h.ds.GetBlockedUsers(st.ForUser.ID)
-	if err != nil {
-		log.Println("blocklist lookup failed:", err)
-		return false
-	}
-	blocklist := make(map[uuid.UUID]struct{}, len(blocked))
-	for _, user := range blocked {
-		blocklist[user.ID] = struct{}{}
-	}
+	// Prepare struct, we will saturate it
+	// if the user is logged in
+	var account *accountData
+	var cuuid uuid.UUID
 
-	// Look up party
-	party, err := h.ds.GetUserParty(st.ForUser.ID)
-	if err != nil {
-		log.Println("party lookup failed:", err)
-		return false
-	}
-	var partyID *uuid.UUID
-	if party != nil {
-		partyID = &party.ID
+	if st != nil {
+		// User is logged in....
+		// Look up their blocklist
+		blockedUsers, err := h.ds.GetBlockedUsers(st.ForUser.ID)
+		if err != nil {
+			log.Println("blocklist lookup failed:", err)
+			return false
+		}
+		blocklist := make(map[uuid.UUID]struct{}, len(blockedUsers))
+		for _, user := range blockedUsers {
+			blocklist[user.ID] = struct{}{}
+		}
+
+		// Look up their current party
+		party, err := h.ds.GetUserParty(st.ForUser.ID)
+		if err != nil {
+			log.Println("party lookup failed:", err)
+			return false
+		}
+		var partyID *uuid.UUID
+		if party != nil {
+			partyID = &party.ID
+		}
+
+		// Set CUUID
+		cuuid = st.ForUser.ID
+
+		account = &accountData{
+			uuid:       st.ForUser.ID,
+			name:       st.ForUser.Username,
+			punishment: st.ForUser.CurrentPunishment,
+			blocklist:  blocklist,
+			partyID:    partyID,
+		}
+	} else {
+		// We are not logged in
+		// So just derive CUUID
+		cuuid_, err := web.GetGuestUUID(r)
+		if err != nil {
+			// Your chat is not going to work....
+			return false
+		}
+		cuuid = cuuid_
 	}
 
 	// Set up data
 	session.Store(kClientData, &clientData{
-		accountUUID: st.ForUser.ID,
-		name:        st.ForUser.Username,
-		limiter:     rate.NewLimiter(rate.Every(sendRateLimitEvery), sendRateLimitBurst),
-		blocklist:   blocklist,
-		partyID:     partyID,
-		punishment:  st.ForUser.CurrentPunishment,
+		cuuid:   cuuid,
+		account: account,
+		limiter: rate.NewLimiter(rate.Every(sendRateLimitEvery), sendRateLimitBurst),
 	})
 
 	// Authorize connection

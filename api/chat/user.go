@@ -23,13 +23,12 @@ const (
 	sendRateLimitBurst = 5
 )
 
-// Data associated with a chat client
-type clientData struct {
-	accountUUID uuid.UUID
-	name        string
-	punishment  *datastore.Punishment
-
-	limiter *rate.Limiter
+// Supplementary data for the chat client
+// of a user who is logged in
+type accountData struct {
+	uuid       uuid.UUID
+	name       string
+	punishment *datastore.Punishment
 
 	// The HTTP API can change these while they're connected
 	mu        sync.RWMutex
@@ -37,8 +36,16 @@ type clientData struct {
 	partyID   *uuid.UUID // nil if not in a party
 }
 
+// Data associated with a chat client
+type clientData struct {
+	cuuid   uuid.UUID
+	account *accountData
+
+	limiter *rate.Limiter
+}
+
 // Whether or not this user has blocked someone
-func (d *clientData) hasBlocked(accountUUID uuid.UUID) (ok bool) {
+func (d *accountData) hasBlocked(accountUUID uuid.UUID) (ok bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
@@ -47,7 +54,7 @@ func (d *clientData) hasBlocked(accountUUID uuid.UUID) (ok bool) {
 }
 
 // Get the party this user is in, if any
-func (d *clientData) getParty() (partyID uuid.UUID, ok bool) {
+func (d *accountData) getParty() (partyID uuid.UUID, ok bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
@@ -59,7 +66,14 @@ func (d *clientData) getParty() (partyID uuid.UUID, ok bool) {
 
 // Did either of them block the other?
 func isBlockedBetween(a, b *clientData) bool {
-	return a.hasBlocked(b.accountUUID) || b.hasBlocked(a.accountUUID)
+	accA := a.account
+	accB := b.account
+	if accA == nil || accB == nil {
+		// only logged-in people can block eachother
+		return false
+	}
+
+	return accA.hasBlocked(accB.uuid) || accB.hasBlocked(accA.uuid)
 }
 
 // Wrapper around a [gws.Conn].

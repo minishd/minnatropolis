@@ -57,13 +57,21 @@ func (h *Handler) UpdateBlockList(accountUUID uuid.UUID, blocked []*datastore.Us
 		return
 	}
 
+	// Get the user's account
+	d := us.GetData()
+	acc := d.Account
+	if acc == nil {
+		// There should be no way for an unregistered user
+		// to update their block-list (they do not have one)
+		panic("unregistered users have no block-list")
+	}
+
 	// Lock blocklist
 	// We don't want another update to come in
 	// as we're dispatching connect/disconnect packets
 	// That could cause invalid states
-	d := us.GetData()
-	d.BlocklistMu.Lock()
-	defer d.BlocklistMu.Unlock()
+	acc.BlocklistMu.Lock()
+	defer acc.BlocklistMu.Unlock()
 
 	// Make new blocklist
 	blocklistNew := make(map[uuid.UUID]struct{}, len(blocked))
@@ -72,17 +80,17 @@ func (h *Handler) UpdateBlockList(accountUUID uuid.UUID, blocked []*datastore.Us
 	}
 
 	// Handle disconnections
-	h.sendToListDifferences(us, blocklistNew, d.Blocklist, func(cd *user.ClientData) []any {
+	h.sendToListDifferences(us, blocklistNew, acc.Blocklist, func(cd *user.ClientData) []any {
 		return []any{pt.DisconnectS2C{ID: cd.CID}}
 	})
 
 	// Handle connections
-	h.sendToListDifferences(us, d.Blocklist, blocklistNew, func(cd *user.ClientData) []any {
+	h.sendToListDifferences(us, acc.Blocklist, blocklistNew, func(cd *user.ClientData) []any {
 		return cd.GetIntroMessages()
 	})
 
 	// Set blocklist
-	d.Blocklist = blocklistNew
+	acc.Blocklist = blocklistNew
 }
 
 // Get the account IDs of everyone in the same room
@@ -98,7 +106,7 @@ func (h *Handler) GetRoommates(accountUUID uuid.UUID) (roommates map[uuid.UUID]s
 	}
 
 	d := us.GetData()
-	roommates = map[uuid.UUID]struct{}{d.AccountUUID: {}}
+	roommates = map[uuid.UUID]struct{}{d.CUUID: {}}
 	if h.arePacketsSkippedMap(d) {
 		// Singleplayer map, so just them
 		return
@@ -107,7 +115,7 @@ func (h *Handler) GetRoommates(accountUUID uuid.UUID) (roommates map[uuid.UUID]s
 	room := h.rooms[d.RoomID]
 	room.RLock()
 	for _, m := range room.members {
-		roommates[m.GetData().AccountUUID] = struct{}{}
+		roommates[m.GetData().CUUID] = struct{}{}
 	}
 	room.RUnlock()
 

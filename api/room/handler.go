@@ -75,13 +75,6 @@ func (h *Handler) Authorize(r *http.Request, session gws.SessionStorage) bool {
 		return false
 	}
 
-	// Player fields
-	username := "" // set it empty, guests are name-less.
-	accountUUID := uuid.New()
-	loggedIn := false
-	blocklist := make(map[uuid.UUID]struct{})
-	var punishment *datastore.Punishment
-
 	// Look up token, if present
 	st, err := web.GetAuth(h.ds, r)
 	if err != nil {
@@ -90,34 +83,56 @@ func (h *Handler) Authorize(r *http.Request, session gws.SessionStorage) bool {
 		// but they will be a guest
 	}
 
+	// Player fields
+	var account *user.AccountData
+	var cuuid uuid.UUID
+
 	// Get player fields
 	if st != nil {
-		username = st.ForUser.Username
-		accountUUID = st.ForUser.ID
-		loggedIn = true
-		punishment = st.ForUser.CurrentPunishment
-
-		// Also look up blocklist
+		// Look up blocklist
 		users, err := h.ds.GetBlockedUsers(st.ForUser.ID)
 		if err != nil {
 			log.Println("blocklist lookup failed:", err)
 			// still let them through
 		}
+		blocklist := make(map[uuid.UUID]struct{}, len(users))
 		for _, user := range users {
 			blocklist[user.ID] = struct{}{}
+		}
+
+		// Decide CUUID
+		cuuid = st.ForUser.ID
+
+		// Make into struct
+		account = &user.AccountData{
+			UUID:       st.ForUser.ID,
+			Name:       st.ForUser.Username,
+			Punishment: st.ForUser.CurrentPunishment,
+			Blocklist:  blocklist,
+		}
+	} else {
+		// We're logged out so theres not any data to load
+		// Just derive CUUID
+		cuuid_, err := web.GetGuestUUID(r)
+		if err != nil {
+			// It really shouldnt be the case that we're missing a guest token
+			// but whatever just make a random one. the user's chat is not going to work
+			cuuid = uuid.New()
+		} else {
+			cuuid = cuuid_
 		}
 	}
 
 	// Don't allow the same user to connect twice
 	h.usersMu.RLock()
-	_, connected := h.users[accountUUID]
+	_, connected := h.users[cuuid]
 	h.usersMu.RUnlock()
 	if connected {
 		return false
 	}
 
 	// Set up data
-	user.InitData(session, h.cIDCounter.Add(1), username, roomID, accountUUID, loggedIn, blocklist, punishment)
+	user.InitData(session, h.cIDCounter.Add(1), cuuid, roomID, account)
 
 	// Authorize connection
 	return true
@@ -137,7 +152,7 @@ func (h *Handler) OnOpen(c *gws.Conn) {
 	// Double-check that they didn't connect
 	// in between [Handler.Authorize]'s check
 	// and now..
-	if _, ok := h.users[d.AccountUUID]; ok {
+	if _, ok := h.users[d.CUUID]; ok {
 		// They did, so close this connection
 		h.usersMu.Unlock()
 		log.Println("early close cID=", s.GetData().CID)
@@ -147,19 +162,28 @@ func (h *Handler) OnOpen(c *gws.Conn) {
 
 	// Seems ok so add them
 	go s.SendLoop()
-	h.users[d.AccountUUID] = s
+	h.users[d.CUUID] = s
 	h.usersMu.Unlock()
 
 	// Set up initial packets
 	// ..
+	var rank int32
+	var isLoggedIn bool
+	var badge string
+	if acc := d.Account; acc != nil {
+		rank = acc.Rank
+		isLoggedIn = true
+		badge = acc.Badge
+	}
 	initial := []any{
+
 		pt.SyncPlayerDataS2C{
 			HostID:     d.CID,
 			Key:        d.GuardKey,
-			UUID:       d.AccountUUID,
-			Rank:       d.Rank,
-			IsLoggedIn: d.LoggedIn,
-			Badge:      d.Badge,
+			UUID:       d.CUUID,
+			Rank:       rank,
+			IsLoggedIn: isLoggedIn,
+			Badge:      badge,
 		},
 	}
 
@@ -271,8 +295,8 @@ func (h *Handler) OnClose(c *gws.Conn, err error) {
 	// Only if it's this connection because early closed ones were never added
 	d := s.GetData()
 	h.usersMu.Lock()
-	if h.users[d.AccountUUID] == s {
-		delete(h.users, d.AccountUUID)
+	if h.users[d.CUUID] == s {
+		delete(h.users, d.CUUID)
 	}
 	h.usersMu.Unlock()
 

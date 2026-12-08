@@ -15,12 +15,19 @@ import (
 func (h *Handler) processMessage(u *User, channel Channel, content string) {
 	d := u.getData()
 
+	// Make sure we only process messages from logged-in user
+	acc := d.account
+	if acc == nil {
+		u.SendError(web.ErrUnauthorized)
+		return
+	}
+
 	// Filter message's text
 	content = h.tf.ReplaceAll(content, "♥", true)
 
 	// Figure out who should get it
 	var shouldGet func(them *clientData) bool
-	if d.punishment == nil {
+	if acc.punishment == nil {
 		// No punishment, handle normally..
 
 		switch channel {
@@ -29,25 +36,30 @@ func (h *Handler) processMessage(u *User, channel Channel, content string) {
 			shouldGet = func(them *clientData) bool { return true }
 
 		case ChannelMap:
-			roommates, ok := h.rh.GetRoommates(d.accountUUID)
+			roommates, ok := h.rh.GetRoommates(d.cuuid)
 			if !ok {
 				// Not in-game
 				u.SendError(web.ErrNotInMap)
 				return
 			}
 			shouldGet = func(them *clientData) bool {
-				_, ok := roommates[them.accountUUID]
+				_, ok := roommates[them.cuuid]
 				return ok
 			}
 
 		case ChannelParty:
-			partyID, ok := d.getParty()
+			partyID, ok := acc.getParty()
 			if !ok {
 				u.SendError(web.ErrNotInParty)
 				return
 			}
 			shouldGet = func(them *clientData) bool {
-				theirPartyID, ok := them.getParty()
+				themA := them.account
+				if themA == nil {
+					log.Println("bug: logged-out user received a party message", d.cuuid, them.cuuid)
+					return false
+				}
+				theirPartyID, ok := themA.getParty()
 				return ok && theirPartyID == partyID
 			}
 
@@ -60,15 +72,15 @@ func (h *Handler) processMessage(u *User, channel Channel, content string) {
 	} else {
 		// There is a punishment, handle accordingly
 
-		switch d.punishment.PunishmentType {
+		switch acc.punishment.PunishmentType {
 		// For regular mutes and bans, nobody gets it
 		case datastore.PunishmentMute, datastore.PunishmentBan:
-			log.Println("a muted user spoke", d.accountUUID)
+			log.Println("a muted user spoke", acc.uuid)
 			shouldGet = func(_ *clientData) bool { return false }
 
 		// For silent ban, user gets their own message
 		case datastore.PunishmentBanSilent:
-			shouldGet = func(them *clientData) bool { return them.accountUUID == d.accountUUID }
+			shouldGet = func(them *clientData) bool { return them.cuuid == d.cuuid }
 
 		default:
 			panic("unhandled punishment type")
@@ -79,8 +91,8 @@ func (h *Handler) processMessage(u *User, channel Channel, content string) {
 		Type:     typeMessage,
 		ID:       uuid.Must(uuid.NewV7()),
 		Channel:  channel,
-		AuthorID: d.accountUUID,
-		Author:   d.name,
+		AuthorID: acc.uuid,
+		Author:   acc.name,
 		Content:  content,
 		SentAt:   time.Now(),
 	})
