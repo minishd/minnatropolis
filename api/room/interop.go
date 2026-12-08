@@ -46,6 +46,10 @@ func (h *Handler) sendToListDifferences(
 // Update a user's blocklist, showing & hiding players
 // as needed
 func (h *Handler) UpdateBlockList(accountUUID uuid.UUID, blocked []*datastore.User) {
+	// Lock users
+	h.usersMu.RLock()
+	defer h.usersMu.RUnlock()
+
 	// Find the user
 	us, ok := h.users[accountUUID]
 	if !ok {
@@ -66,10 +70,6 @@ func (h *Handler) UpdateBlockList(accountUUID uuid.UUID, blocked []*datastore.Us
 	for _, them := range blocked {
 		blocklistNew[them.ID] = struct{}{}
 	}
-
-	// Lock users
-	h.usersMu.RLock()
-	defer h.usersMu.RUnlock()
 
 	// Handle disconnections
 	h.sendToListDifferences(us, blocklistNew, d.Blocklist, func(cd *user.ClientData) []any {
