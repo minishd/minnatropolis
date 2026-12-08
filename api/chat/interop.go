@@ -9,14 +9,18 @@ import (
 )
 
 // Run f on each of an account's chat connections
-func (h *Handler) forEachConnOf(accountUUID uuid.UUID, f func(d *clientData)) {
+func (h *Handler) forEachConnOf(accountUUID uuid.UUID, f func(acc *accountData)) {
 	h.usersMu.RLock()
 	defer h.usersMu.RUnlock()
 
 	for u := range h.users {
 		d := u.getData()
-		if d.accountUUID == accountUUID {
-			f(d)
+		acc := d.account
+		if acc == nil {
+			continue
+		}
+		if acc.uuid == accountUUID {
+			f(acc)
 		}
 	}
 }
@@ -29,18 +33,18 @@ func (h *Handler) UpdateBlockList(accountUUID uuid.UUID, blocked []*datastore.Us
 		blocklistNew[them.ID] = struct{}{}
 	}
 
-	h.forEachConnOf(accountUUID, func(d *clientData) {
-		d.mu.Lock()
-		d.blocklist = blocklistNew
-		d.mu.Unlock()
+	h.forEachConnOf(accountUUID, func(acc *accountData) {
+		acc.mu.Lock()
+		acc.blocklist = blocklistNew
+		acc.mu.Unlock()
 	})
 }
 
 // Update a user's party. nil if they left
 func (h *Handler) UpdateParty(accountUUID uuid.UUID, partyID *uuid.UUID) {
-	h.forEachConnOf(accountUUID, func(d *clientData) {
-		d.mu.Lock()
-		d.partyID = partyID
-		d.mu.Unlock()
+	h.forEachConnOf(accountUUID, func(acc *accountData) {
+		acc.mu.Lock()
+		acc.partyID = partyID
+		acc.mu.Unlock()
 	})
 }

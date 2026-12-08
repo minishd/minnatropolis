@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lxzan/gws"
 	pt "github.com/minishd/minnatropolis/api/room/protocol"
+	"github.com/minishd/minnatropolis/datastore"
 )
 
 const (
@@ -56,19 +57,28 @@ const (
 	defaultSysName      = ""
 )
 
+// Supplementary data for the room client
+// of someone who decided to log in
+type AccountData struct {
+	UUID  uuid.UUID
+	Name  string
+	Badge string
+	Rank  int32 // unused
+
+	Punishment *datastore.Punishment
+
+	Blocklist   map[uuid.UUID]struct{}
+	BlocklistMu sync.RWMutex
+}
+
 // Data associated with a room client
 type ClientData struct {
-	CID  int32
-	Name string
+	CID   int32
+	CUUID uuid.UUID
 
 	outbox chan []any
 
-	AccountUUID uuid.UUID
-	Rank        int32
-	LoggedIn    bool
-	Badge       string
-	Blocklist   map[uuid.UUID]struct{}
-	BlocklistMu sync.RWMutex
+	Account *AccountData
 
 	GuardKey, GuardCount uint32
 	GuardKeyBytes        []byte // so we don't need to recompute
@@ -91,10 +101,7 @@ type ClientData struct {
 	ActivePictures map[int32]*pt.Picture
 }
 
-func InitData(
-	session gws.SessionStorage, cID int32, username string, roomID int32,
-	accountUUID uuid.UUID, loggedIn bool, blocklist map[uuid.UUID]struct{},
-) {
+func InitData(session gws.SessionStorage, cID int32, cuuid uuid.UUID, roomID int32, account *AccountData) {
 	// Make guard key
 	guardKey := rand.Uint32()
 	guardKeyBytes := make([]byte, 4)
@@ -108,11 +115,9 @@ func InitData(
 
 	cd := &ClientData{
 		CID:           cID,
-		Name:          username,
+		CUUID:         cuuid,
 		outbox:        outbox,
-		AccountUUID:   accountUUID,
-		LoggedIn:      loggedIn,
-		Blocklist:     blocklist,
+		Account:       account,
 		GuardKey:      guardKey,
 		GuardKeyBytes: guardKeyBytes,
 
@@ -138,10 +143,21 @@ func InitData(
 // enter a room we're in, so we look how we are meant to look
 // on their screen and appear at the position we're standing, etc
 func (d *ClientData) GetIntroMessages() (msgs []any) {
+	var rank int32
+	var isLoggedIn bool
+	var badge string
+	var name string
+	if acc := d.Account; acc != nil {
+		rank = acc.Rank
+		isLoggedIn = true
+		badge = acc.Badge
+		name = acc.Name
+	}
+
 	msgs = append(msgs, pt.ConnectS2C{
-		ID: d.CID, UUID: d.AccountUUID,
-		Rank: d.Rank, IsLoggedIn: d.LoggedIn,
-		Badge: d.Badge,
+		ID: d.CID, UUID: d.CUUID,
+		Rank: rank, IsLoggedIn: isLoggedIn,
+		Badge: badge,
 	})
 
 	if d.X != defaultXY || d.Y != defaultXY {
@@ -153,8 +169,8 @@ func (d *ClientData) GetIntroMessages() (msgs []any) {
 	if d.Speed != defaultSpeed {
 		msgs = append(msgs, pt.SpeedS2C{ID: d.CID, Speed: d.Speed})
 	}
-	if d.Name != "" {
-		msgs = append(msgs, pt.NameS2C{ID: d.CID, Name: d.Name})
+	if name != "" {
+		msgs = append(msgs, pt.NameS2C{ID: d.CID, Name: name})
 	}
 	if d.SpriteIndex != defaultSpriteIndex && d.Sprite != defaultSprite {
 		msgs = append(msgs, pt.SpriteS2C{ID: d.CID, Name: d.Sprite, Index: d.SpriteIndex})
@@ -186,13 +202,8 @@ func New(c *gws.Conn) *User { return (*User)(c) }
 // Get underlying [gws.Conn].
 func (u *User) Conn() *gws.Conn { return (*gws.Conn)(u) }
 
-// Sets a user's initial [ClientData].
-func SetData(session gws.SessionStorage, cd *ClientData) {
-	session.Store(kClientData, cd)
-}
-
 // Get [ClientData] associated with a connection.
-func (u *User) Data() *ClientData {
+func (u *User) GetData() *ClientData {
 	cd, _ := u.Conn().Session().Load(kClientData)
 	return cd.(*ClientData)
 }
@@ -201,7 +212,7 @@ func (u *User) Data() *ClientData {
 // Does its best to gather many outbound messages
 // into a smaller amount of large messages, which it sends.
 func (u *User) SendLoop() {
-	d := u.Data()
+	d := u.GetData()
 
 	var pending []any         // re-used buffer of pending messages
 	var endMax time.Time      // the latest time current batch could end
@@ -253,7 +264,7 @@ func (u *User) SendImmediate(msgs ...any) {
 
 // Queue a YNO message to be sent.
 func (u *User) Send(msgs ...any) {
-	u.Data().outbox <- msgs
+	u.GetData().outbox <- msgs
 }
 
 // Closes a user's outbox.
