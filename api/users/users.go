@@ -104,6 +104,13 @@ func (h *Handlers) HandleBlockListAdd(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
+	// If it is the same as logged in user,
+	// reject request
+	if req.UserID == session.ForUser.ID {
+		err = web.ErrCannotBlockSelf
+		return
+	}
+
 	// Try to add blocked user
 	users, err := h.ds.AddBlockRelation(session.ForUser.ID, req.UserID)
 	switch err {

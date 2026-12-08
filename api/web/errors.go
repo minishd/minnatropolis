@@ -27,9 +27,10 @@ var (
 	ErrUsernameInvalid    = &Error{400, "username invalid"}
 	ErrUsernameFiltered   = &Error{400, "username filtered"}
 
-	ErrNoSuchUser     = &Error{404, "no such user"}
-	ErrAlreadyBlocked = &Error{400, "user is already blocked"}
-	ErrNotBlocked     = &Error{400, "user was not blocked"}
+	ErrNoSuchUser      = &Error{404, "no such user"}
+	ErrAlreadyBlocked  = &Error{400, "user is already blocked"}
+	ErrNotBlocked      = &Error{400, "user was not blocked"}
+	ErrCannotBlockSelf = &Error{400, "cannot block self"}
 
 	ErrNoSuchParty      = &Error{404, "no such party"}
 	ErrAlreadyInParty   = &Error{400, "already in a party"}
