@@ -104,7 +104,7 @@ func (ds *DataStoreTx) SetIPPunishment(ip netip.Addr, punishID uuid.UUID) error 
 	// If there is an active punishment, we need to
 	// end it before we apply the new one
 	if rel != nil {
-		if err := mustOneFound(ds.pool.Exec(ctx, sqlSetIPPunishmentEndRelation, rel.ID)); err != nil {
+		if err := mustOneHit(ds.pool.Exec(ctx, sqlSetIPPunishmentEndRelation, rel.ID)); err != nil {
 			return err
 		}
 	}
@@ -154,7 +154,7 @@ func (ds *DataStoreTx) SetUserPunishment(userID, punishID uuid.UUID) error {
 	// If there is a non-ended relation, we need to end it first
 	// (users can only have one active punishment)
 	if rel != nil {
-		if err := mustOneFound(ds.pool.Exec(ctx, sqlSetUserPunishmentEndRelation, rel.ID)); err != nil {
+		if err := mustOneHit(ds.pool.Exec(ctx, sqlSetUserPunishmentEndRelation, rel.ID)); err != nil {
 			return err
 		}
 	}
@@ -176,4 +176,30 @@ RETURNING *`
 func (ds *DataStore) CreatePunishment(ptype PunishmentType, ipEnforced bool, expiresAt *time.Time, reason string) (*Punishment, error) {
 	ctx := context.Background()
 	return scan2.ScanOne2[Punishment](ctx, ds.pool, sqlCreatePunishment, ptype, ipEnforced, expiresAt, reason)
+}
+
+const sqlEndUserRelationsForPunishment = `
+UPDATE punishment_users
+SET ended_at = CURRENT_TIMESTAMP
+WHERE punishment = $1`
+
+func (ds *DataStore) EndUserRelationsForPunishment(punishID uuid.UUID) error {
+	ctx := context.Background()
+
+	// Update rows..
+	// No updates is an error
+	return mustSomeHit(ds.pool.Exec(ctx, sqlEndUserRelationsForPunishment, punishID))
+}
+
+const sqlEndIPRelationsForPunishment = `
+UPDATE punishment_ips
+SET ended_at = CURRENT_TIMESTAMP
+WHERE punishment = $1`
+
+func (ds *DataStore) EndIPRelationsForPunishment(punishID uuid.UUID) error {
+	ctx := context.Background()
+
+	// Update rows..
+	// No updates is an error also
+	return mustSomeHit(ds.pool.Exec(ctx, sqlEndIPRelationsForPunishment, punishID))
 }

@@ -187,7 +187,7 @@ WHERE p.id = $1
   )`
 
 func deletePartyIfEmpty(ctx context.Context, tx pgx.Tx, partyID uuid.UUID) error {
-	return mustOneFound(tx.Exec(ctx, sqlDeletePartyIfEmpty, partyID))
+	return mustOneHit(tx.Exec(ctx, sqlDeletePartyIfEmpty, partyID))
 }
 
 // Removes a user from their party, deleting it if it's empty

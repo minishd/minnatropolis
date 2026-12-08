@@ -87,11 +87,23 @@ func init() {
 
 // Make sure an Exec() call affected exactly
 // one row
-func mustOneFound(ct pgconn.CommandTag, err error) error {
+func mustOneHit(ct pgconn.CommandTag, err error) error {
 	if err != nil {
 		return err
 	}
 	if ct.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Make sure an Exec() call affected at least
+// one row
+func mustSomeHit(ct pgconn.CommandTag, err error) error {
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() < 1 {
 		return ErrNotFound
 	}
 	return nil

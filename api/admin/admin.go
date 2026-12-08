@@ -137,16 +137,19 @@ func (h *Handlers) HandleSearchUsers(w http.ResponseWriter, r *http.Request, st 
 	return
 }
 
-func (h *Handlers) HandleCreatePunishment(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
-	type createPunishmentReq struct {
-		UserID    uuid.UUID
+// Creates a punishment object, then applies it to a user.
+// If "enforce by IP" is enabled, applies it to the user, their IP,
+// and any other accounts on their IP.
+func (h *Handlers) HandlePunish(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
+	type punishReq struct {
+		UserID    uuid.UUID `validate:"required"`
 		Type      webtypes.PunishmentType
 		Reason    string
 		ExpiresAt *time.Time
 
 		EnforceByIP bool
 	}
-	type createPunishmentRes struct {
+	type punishRes struct {
 		ID           uuid.UUID
 		CreatedAt    time.Time
 		Type         webtypes.PunishmentType
@@ -156,7 +159,7 @@ func (h *Handlers) HandleCreatePunishment(w http.ResponseWriter, r *http.Request
 	}
 
 	// Parse request
-	req, err := web.ParseBody[createPunishmentReq](r)
+	req, err := web.ParseBody[punishReq](r)
 	if err != nil {
 		return
 	}
@@ -230,8 +233,8 @@ func (h *Handlers) HandleCreatePunishment(w http.ResponseWriter, r *http.Request
 		}
 
 		// Set the current punishment for all affected users
-		// This could be batched but it shouldn't matter unless
-		// a user has a very large number of alt accounts
+		// TODO(batch): This could be batched but it shouldn't matter
+		// unless a user has a very large number of alt accounts
 		for _, target := range targets {
 			if err := dtx.SetUserPunishment(target.ID, punish.ID); err != nil {
 				return err
@@ -257,13 +260,76 @@ func (h *Handlers) HandleCreatePunishment(w http.ResponseWriter, r *http.Request
 	// Return the punishment so it can be shown
 	// inside the moderation panel
 	wpt := webtypes.WPunishmentType(fPunish.PunishmentType)
-	web.SendResOK(w, createPunishmentRes{
+	web.SendResOK(w, punishRes{
 		ID:           fPunish.ID,
 		CreatedAt:    fPunish.CreatedAt,
 		Type:         wpt,
 		IsIPEnforced: fPunish.IsIPEnforced,
 		ExpiresAt:    fPunish.ExpiresAt,
 		Reason:       fPunish.Reason,
+	})
+
+	return
+}
+
+// Remove the user from their current punishment. (& any other affected users/IPs)
+func (h *Handlers) HandlePardon(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
+	type pardonReq struct {
+		UserID uuid.UUID `validate:"required"`
+	}
+	type pardonRes struct {
+		Success bool
+	}
+
+	// Parse request
+	req, err := web.ParseBody[pardonReq](r)
+	if err != nil {
+		return
+	}
+
+	// Work in a transaction
+	// We have multiple steps where app-layer error can occur
+	err = h.ds.WithTx(func(dtx *datastore.DataStoreTx) error {
+		// First try to get the specified user
+		user, err := dtx.GetUserByID(req.UserID)
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			// We should not be getting passed invalid users
+			return web.ErrNoSuchUser
+		}
+
+		// If they don't have a punishment we can't fulfill the request
+		if user.CurrentPunishment == nil {
+			return web.ErrUserHasNoPunishment
+		}
+
+		// Now end all user punishment relations involving their punishment
+		// TODO(batch)
+		punish := user.CurrentPunishment
+		if err := dtx.EndUserRelationsForPunishment(punish.ID); err != nil {
+			return err
+		}
+
+		// And, the same for IP (optionally)
+		// TODO(batch)
+		if punish.IsIPEnforced {
+			if err := dtx.EndIPRelationsForPunishment(punish.ID); err != nil {
+				return err
+			}
+		}
+
+		// It seems like everything went ok
+		return nil
+	})
+	if err != nil {
+		return
+	}
+
+	// Send OK
+	web.SendResOK(w, pardonRes{
+		Success: true,
 	})
 
 	return

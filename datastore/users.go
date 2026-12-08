@@ -245,7 +245,7 @@ WHERE origin_user = $1
   AND blocked_user = $2`
 
 func deleteBlockRelation(ctx context.Context, tx pgx.Tx, originUser, blockedUser uuid.UUID) error {
-	return mustOneFound(tx.Exec(ctx, sqlDeleteBlockRelation, originUser, blockedUser))
+	return mustOneHit(tx.Exec(ctx, sqlDeleteBlockRelation, originUser, blockedUser))
 }
 
 func (ds *DataStore) RemoveBlockRelation(originUser, blockedUser uuid.UUID) ([]*User, error) {
