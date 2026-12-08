@@ -45,6 +45,7 @@ var (
 	// Maybe fold into [ErrNoPermission]
 	ErrMayNotPunishUser    = &Error{403, "may not punish user"}
 	ErrUserHasNoPunishment = &Error{400, "user has no punishment"}
+	ErrNoSuchPunishment    = &Error{400, "no such punishment"}
 
 	ErrUnauthorized    = &Error{401, "unauthorized"}
 	ErrTooManyRequests = &Error{429, "too many requests"}

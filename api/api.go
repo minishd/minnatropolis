@@ -110,6 +110,7 @@ func AddRoutes(
 	adminMux := http.NewServeMux()
 	adminMux.Handle("GET /users", web.RequireAuthModerator(ds, adminH.HandleSearchUsers))
 	adminMux.Handle("POST /punishments", web.RequireAuthModerator(ds, adminH.HandlePunish))
+	adminMux.Handle("PATCH /punishments", web.RequireAuthModerator(ds, adminH.HandleAdjustPunishment))
 	adminMux.Handle("DELETE /punishments", web.RequireAuthModerator(ds, adminH.HandlePardon))
 	adminMux.Handle("GET /hi-admin", web.RequireAuthAdministrator(ds, adminH.HandleHiAdmin))
 	adminMux.Handle("GET /hi-mod", web.RequireAuthModerator(ds, adminH.HandleHiModerator))

@@ -272,6 +272,43 @@ func (h *Handlers) HandlePunish(w http.ResponseWriter, r *http.Request, session 
 	return
 }
 
+// Allow edits to some details of a punishment.
+// It is expected that both fields will be specified,
+// even if they are the same values.
+func (h *Handlers) HandleAdjustPunishment(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
+	type adjustPunishmentReq struct {
+		PunishmentID uuid.UUID `validate:"required"`
+		Reason       string
+		ExpiresAt    *time.Time
+	}
+	type adjustPunishmentRes struct {
+		Success bool
+	}
+
+	// Parse request
+	req, err := web.ParseBody[adjustPunishmentReq](r)
+	if err != nil {
+		return
+	}
+
+	// Make adjustments..
+	err = h.ds.AdjustPunishment(req.PunishmentID, req.Reason, req.ExpiresAt)
+	if err == datastore.ErrNotFound {
+		err = web.ErrNoSuchPunishment
+		return
+	}
+	if err != nil {
+		return
+	}
+
+	// Send response OK
+	web.SendResOK(w, adjustPunishmentRes{
+		Success: true,
+	})
+
+	return
+}
+
 // Remove the user from their current punishment. (& any other affected users/IPs)
 func (h *Handlers) HandlePardon(w http.ResponseWriter, r *http.Request, session *datastore.SessionToken) (err error) {
 	type pardonReq struct {

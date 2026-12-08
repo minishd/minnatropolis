@@ -203,3 +203,16 @@ func (ds *DataStore) EndIPRelationsForPunishment(punishID uuid.UUID) error {
 	// No updates is an error also
 	return mustSomeHit(ds.pool.Exec(ctx, sqlEndIPRelationsForPunishment, punishID))
 }
+
+const sqlAdjustPunishment = `
+UPDATE punishments
+SET reason     = $2
+    expires_at = $3
+WHERE id = $1`
+
+func (ds *DataStore) AdjustPunishment(punishID uuid.UUID, reason string, expiresAt *time.Time) error {
+	ctx := context.Background()
+
+	// Apply..
+	return mustOneHit(ds.pool.Exec(ctx, sqlAdjustPunishment, punishID, reason, expiresAt))
+}
